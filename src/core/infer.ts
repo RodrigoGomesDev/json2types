@@ -1,8 +1,10 @@
+import { findDiscriminator } from './discriminate.ts';
+import type { Discrimination } from './discriminate.ts';
 import { defaultInferOptions } from './model.ts';
 import type { Field, InferOptions, Model, ObjectType, TypeNode } from './model.ts';
 import { NameRegistry, itemName, toPascalCase } from './naming.ts';
 import { inferShape } from './shape.ts';
-import type { Shape, StringStats } from './shape.ts';
+import type { ObjectStats, Shape, StringStats } from './shape.ts';
 
 const MAX_ENUM_LITERAL_LENGTH = 40;
 // Enum members look like codes (`shipped`, `page_view`, `en-US`), not prose or numbers.
@@ -15,7 +17,7 @@ const ENUM_LITERAL = /^[A-Za-z_][A-Za-z0-9_.-]*$/;
 type Draft =
   | Exclude<TypeNode, { kind: 'array' | 'union' | 'ref' }>
   | { kind: 'array'; items: Draft }
-  | { kind: 'union'; variants: Draft[] }
+  | { kind: 'union'; variants: Draft[]; discriminator?: string }
   | { kind: 'object'; fields: DraftField[]; signature: string; hint: string };
 
 interface DraftField {
@@ -26,7 +28,8 @@ interface DraftField {
 
 export function infer(samples: readonly unknown[], options: Partial<InferOptions> = {}): Model {
   const opts: InferOptions = { ...defaultInferOptions, ...options };
-  const rootName = toPascalCase(opts.rootName);
+  // The registry renames a root that would shadow a global such as `Record`.
+  const rootName = new NameRegistry().claim(toPascalCase(opts.rootName));
   const draft = toDraft(inferShape(samples), rootName, opts);
   const { root, definitions } = assignNames(draft, rootName);
   return { rootName, root, definitions, sampleCount: samples.length };
@@ -36,17 +39,8 @@ function toDraft(shape: Shape, hint: string, opts: InferOptions): Draft {
   const variants: Draft[] = [];
 
   if (shape.objects) {
-    const { count, fields } = shape.objects;
-    if (fields.size === 0) {
-      variants.push({ kind: 'record' });
-    } else {
-      const draftFields = [...fields].map(([key, field]): DraftField => ({
-        key,
-        optional: field.count < count,
-        type: toDraft(field, toPascalCase(key), opts),
-      }));
-      variants.push({ kind: 'object', fields: draftFields, signature: objectSignature(draftFields), hint });
-    }
+    const split = opts.detectUnions ? findDiscriminator(shape.objects.members) : undefined;
+    variants.push(split ? taggedDraft(split, hint, opts) : objectDraft(shape.objects, hint, opts));
   }
   if (shape.arrays) {
     const { items } = shape.arrays;
@@ -61,6 +55,31 @@ function toDraft(shape: Shape, hint: string, opts: InferOptions): Draft {
   const [first] = variants;
   if (first === undefined) return { kind: 'unknown' };
   return variants.length === 1 ? first : { kind: 'union', variants };
+}
+
+function objectDraft({ count, fields }: ObjectStats, hint: string, opts: InferOptions): Draft {
+  if (fields.size === 0) return { kind: 'record' };
+  const draftFields = [...fields].map(([key, field]): DraftField => ({
+    key,
+    optional: field.count < count,
+    type: toDraft(field, toPascalCase(key), opts),
+  }));
+  return { kind: 'object', fields: draftFields, signature: objectSignature(draftFields), hint };
+}
+
+/** One object per tag value, named after it (`ClickEvent`), with the tag as a literal. */
+function taggedDraft({ key, groups }: Discrimination, hint: string, opts: InferOptions): Draft {
+  const variants = [...groups].map(([value, members]): Draft => {
+    const stats = inferShape(members).objects;
+    const fields = [...(stats?.fields ?? [])].map(([name, field]): DraftField => ({
+      key: name,
+      optional: field.count < members.length,
+      type: name === key ? { kind: 'literal', value } : toDraft(field, toPascalCase(name), opts),
+    }));
+    const label = typeof value === 'string' ? value : `${key} ${String(value)}`;
+    return { kind: 'object', fields, signature: objectSignature(fields), hint: `${toPascalCase(label)}${hint}` };
+  });
+  return { kind: 'union', variants, discriminator: key };
 }
 
 function stringDraft(stats: StringStats, opts: InferOptions): Draft {
@@ -99,9 +118,11 @@ function signature(draft: Draft): string {
     case 'object':
       return draft.signature;
     case 'array':
-      return `${signature(draft.items)}[]`;
+      return `[${signature(draft.items)}]`;
     case 'union':
-      return draft.variants.map(signature).join('|');
+      return `${draft.discriminator ?? ''}(${draft.variants.map(signature).join('|')})`;
+    case 'literal':
+      return JSON.stringify(draft.value);
     case 'enum':
       return `enum(${draft.values.map((v) => JSON.stringify(v)).sort().join(',')})`;
     case 'string':
@@ -146,7 +167,7 @@ function assignNames(draft: Draft, rootName: string): { root: TypeNode; definiti
       case 'array':
         return { kind: 'array', items: visit(node.items, parent, false) };
       case 'union':
-        return { kind: 'union', variants: node.variants.map((v) => visit(v, parent, false)) };
+        return { ...node, variants: node.variants.map((v) => visit(v, parent, false)) };
       default:
         return node;
     }

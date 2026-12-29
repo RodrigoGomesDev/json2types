@@ -24,12 +24,9 @@ export function toJsonSchema(model: Model): JsonSchema {
 }
 
 function objectSchema(def: ObjectType): JsonSchema {
-  const properties: Record<string, JsonSchema> = {};
-  const required: string[] = [];
-  for (const field of def.fields) {
-    properties[field.key] = nodeSchema(field.type);
-    if (!field.optional) required.push(field.key);
-  }
+  // `fromEntries` defines own properties, so a `__proto__` key survives.
+  const properties = Object.fromEntries(def.fields.map((field) => [field.key, nodeSchema(field.type)]));
+  const required = def.fields.filter((field) => !field.optional).map((field) => field.key);
   return { type: 'object', properties, ...(required.length > 0 ? { required } : {}) };
 }
 
@@ -46,6 +43,8 @@ function nodeSchema(node: TypeNode): JsonSchema {
       return node.format ? { type: 'string', format: node.format } : { type: 'string' };
     case 'enum':
       return { type: 'string', enum: [...node.values] };
+    case 'literal':
+      return { type: typeof node.value, const: node.value };
     case 'record':
       return { type: 'object' };
     case 'ref':
@@ -53,7 +52,9 @@ function nodeSchema(node: TypeNode): JsonSchema {
     case 'array':
       return { type: 'array', items: nodeSchema(node.items) };
     case 'union':
-      return unionSchema(node.variants.map(nodeSchema));
+      return node.discriminator === undefined
+        ? unionSchema(node.variants.map(nodeSchema))
+        : { oneOf: node.variants.map(nodeSchema) };
   }
 }
 

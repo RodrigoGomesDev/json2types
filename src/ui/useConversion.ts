@@ -30,6 +30,7 @@ export function convert(text: string, options: AppOptions): ConversionResult {
       detectEnums: options.detectEnums,
       enumThreshold: options.enumThreshold,
       detectFormats: options.detectFormats,
+      detectUnions: options.detectUnions,
     });
     return {
       ok: true,

@@ -3,12 +3,13 @@ import type { StringFormat } from './model.ts';
 
 /**
  * A Shape summarises every value seen at one position of the input (the root,
- * a field, or the elements of an array). Each JSON kind has its own slot, so a
- * shape is effectively a product of small lattices and `join` merges two
- * shapes slot by slot. Join is associative, and commutative up to the order in
- * which keys and values are listed, so the inferred types do not depend on
- * how samples are grouped or ordered.
+ * a field, or the elements of an array). Each JSON kind has its own slot, and
+ * every slot holds counts and first-seen-ordered sets, so the inferred types do
+ * not depend on how samples are grouped or ordered (only the order in which
+ * keys and values are listed does).
  */
+export const MAX_TRACKED_VALUES = 64;
+
 export interface Shape {
   /** Number of values observed at this position. */
   readonly count: number;
@@ -43,108 +44,81 @@ export interface ObjectStats {
   readonly count: number;
   /** Shape per key, in first-seen order. A field's `count` is how many objects had it. */
   readonly fields: ReadonlyMap<string, Shape>;
+  /** The objects themselves, so that they can be regrouped by a discriminator. */
+  readonly members: readonly Readonly<Record<string, unknown>>[];
 }
 
-export const MAX_TRACKED_VALUES = 64;
+/**
+ * Summarises all values of one position in a single pass, collecting the
+ * children of every array and object before descending, so the cost is linear
+ * in the size of the input.
+ */
+export function inferShape(values: readonly unknown[]): Shape {
+  let nulls = 0;
+  let booleans = 0;
+  let integers = 0;
+  let floats = 0;
+  const strings: string[] = [];
+  let arrays = 0;
+  const elements: unknown[] = [];
+  const members: Record<string, unknown>[] = [];
 
-export const EMPTY: Shape = {
-  count: 0,
-  nulls: 0,
-  booleans: 0,
-  integers: 0,
-  floats: 0,
-  strings: undefined,
-  arrays: undefined,
-  objects: undefined,
-};
+  for (const value of values) {
+    if (value === null || value === undefined) nulls++;
+    else if (typeof value === 'boolean') booleans++;
+    else if (typeof value === 'number') {
+      // Beyond the safe range `z.number().int()` rejects, so those are plain numbers.
+      if (Number.isSafeInteger(value)) integers++;
+      else floats++;
+    } else if (typeof value === 'string') strings.push(value);
+    else if (Array.isArray(value)) {
+      arrays++;
+      for (const element of value as unknown[]) elements.push(element);
+    } else if (typeof value === 'object') members.push(value as Record<string, unknown>);
+    else throw new TypeError(`Unsupported value of type ${typeof value}`);
+  }
 
-export function shapeOf(value: unknown): Shape {
-  if (value === null || value === undefined) return { ...EMPTY, count: 1, nulls: 1 };
-  if (typeof value === 'boolean') return { ...EMPTY, count: 1, booleans: 1 };
-  if (typeof value === 'number') {
-    return Number.isInteger(value) ? { ...EMPTY, count: 1, integers: 1 } : { ...EMPTY, count: 1, floats: 1 };
-  }
-  if (typeof value === 'string') {
-    const match = detectFormat(value);
-    return {
-      ...EMPTY,
-      count: 1,
-      strings: {
-        count: 1,
-        values: new Map([[value, 1]]),
-        overflow: false,
-        formats: new Map([[match?.format ?? 'none', 1]]),
-        offset: match?.offset ?? false,
-      },
-    };
-  }
-  if (Array.isArray(value)) {
-    const items = value.length === 0 ? undefined : value.map(shapeOf).reduce(join);
-    return { ...EMPTY, count: 1, arrays: { count: 1, items } };
-  }
-  if (typeof value === 'object') {
-    const fields = new Map<string, Shape>();
-    for (const [key, child] of Object.entries(value)) fields.set(key, shapeOf(child));
-    return { ...EMPTY, count: 1, objects: { count: 1, fields } };
-  }
-  throw new TypeError(`Unsupported value of type ${typeof value}`);
-}
-
-export function join(a: Shape, b: Shape): Shape {
   return {
-    count: a.count + b.count,
-    nulls: a.nulls + b.nulls,
-    booleans: a.booleans + b.booleans,
-    integers: a.integers + b.integers,
-    floats: a.floats + b.floats,
-    strings: joinOptional(a.strings, b.strings, joinStrings),
-    arrays: joinOptional(a.arrays, b.arrays, joinArrays),
-    objects: joinOptional(a.objects, b.objects, joinObjects),
+    count: values.length,
+    nulls,
+    booleans,
+    integers,
+    floats,
+    strings: strings.length > 0 ? stringStats(strings) : undefined,
+    arrays:
+      arrays > 0 ? { count: arrays, items: elements.length > 0 ? inferShape(elements) : undefined } : undefined,
+    objects: members.length > 0 ? objectStats(members) : undefined,
   };
 }
 
-export function inferShape(samples: readonly unknown[]): Shape {
-  return samples.map(shapeOf).reduce(join, EMPTY);
-}
-
-function joinOptional<T>(a: T | undefined, b: T | undefined, f: (a: T, b: T) => T): T | undefined {
-  if (a === undefined) return b;
-  if (b === undefined) return a;
-  return f(a, b);
-}
-
-function addCounts<K>(a: ReadonlyMap<K, number>, b: ReadonlyMap<K, number>, limit = Infinity): [Map<K, number>, boolean] {
-  const out = new Map(a);
+function stringStats(strings: readonly string[]): StringStats {
+  const values = new Map<string, number>();
+  const formats = new Map<StringFormat | 'none', number>();
   let overflow = false;
-  for (const [key, n] of b) {
-    const existing = out.get(key);
-    if (existing !== undefined) out.set(key, existing + n);
-    else if (out.size < limit) out.set(key, n);
+  let offset = false;
+  for (const value of strings) {
+    const seen = values.get(value);
+    if (seen !== undefined) values.set(value, seen + 1);
+    else if (values.size < MAX_TRACKED_VALUES) values.set(value, 1);
     else overflow = true;
+    const match = detectFormat(value);
+    const format = match?.format ?? 'none';
+    formats.set(format, (formats.get(format) ?? 0) + 1);
+    offset ||= match?.offset ?? false;
   }
-  return [out, overflow];
+  return { count: strings.length, values, overflow, formats, offset };
 }
 
-function joinStrings(a: StringStats, b: StringStats): StringStats {
-  const [values, overflow] = addCounts(a.values, b.values, MAX_TRACKED_VALUES);
-  return {
-    count: a.count + b.count,
-    values,
-    overflow: overflow || a.overflow || b.overflow,
-    formats: addCounts(a.formats, b.formats)[0],
-    offset: a.offset || b.offset,
-  };
-}
-
-function joinArrays(a: ArrayStats, b: ArrayStats): ArrayStats {
-  return { count: a.count + b.count, items: joinOptional(a.items, b.items, join) };
-}
-
-function joinObjects(a: ObjectStats, b: ObjectStats): ObjectStats {
-  const fields = new Map(a.fields);
-  for (const [key, shape] of b.fields) {
-    const existing = fields.get(key);
-    fields.set(key, existing ? join(existing, shape) : shape);
+function objectStats(members: readonly Record<string, unknown>[]): ObjectStats {
+  const children = new Map<string, unknown[]>();
+  for (const member of members) {
+    for (const [key, child] of Object.entries(member)) {
+      const list = children.get(key);
+      if (list) list.push(child);
+      else children.set(key, [child]);
+    }
   }
-  return { count: a.count + b.count, fields };
+  const fields = new Map<string, Shape>();
+  for (const [key, list] of children) fields.set(key, inferShape(list));
+  return { count: members.length, fields, members };
 }

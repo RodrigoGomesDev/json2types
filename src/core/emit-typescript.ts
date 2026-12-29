@@ -1,5 +1,5 @@
 import type { Model, ObjectType, TypeNode } from './model.ts';
-import { propertyKey } from './naming.ts';
+import { isInheritedKey, propertyKey } from './naming.ts';
 
 export interface TypeScriptOptions {
   /** Emit object types as `interface X {}` or `type X = {}`. */
@@ -34,6 +34,8 @@ function renderDefinition(def: ObjectType, opts: TypeScriptOptions, prefix: stri
     const modifier = opts.readonly ? 'readonly ' : '';
     const mark = field.optional ? '?' : '';
     let type = renderType(field.type, opts);
+    // Without the inherited member, `{}` is not assignable to `{ toString?: number }`.
+    if (field.optional && isInheritedKey(field.key)) type += ` | Object[${JSON.stringify(field.key)}]`;
     if (field.optional && opts.optionalStyle === 'optional-undefined') type += ' | undefined';
     return `  ${modifier}${propertyKey(field.key)}${mark}: ${type};`;
   });
@@ -55,6 +57,8 @@ export function renderType(node: TypeNode, opts: Pick<TypeScriptOptions, 'readon
       return 'number';
     case 'enum':
       return node.values.map((v) => JSON.stringify(v)).join(' | ');
+    case 'literal':
+      return JSON.stringify(node.value);
     case 'record':
       return 'Record<string, unknown>';
     case 'ref':

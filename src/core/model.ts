@@ -8,10 +8,12 @@ export type TypeNode =
   | { readonly kind: 'number' }
   | { readonly kind: 'string'; readonly format?: StringFormat; readonly offset?: boolean }
   | { readonly kind: 'enum'; readonly values: readonly string[] }
+  | { readonly kind: 'literal'; readonly value: string | boolean }
   | { readonly kind: 'array'; readonly items: TypeNode }
   | { readonly kind: 'record' }
   | { readonly kind: 'ref'; readonly name: string }
-  | { readonly kind: 'union'; readonly variants: readonly TypeNode[] };
+  /** With a `discriminator`, every variant is a `ref` to an object with a literal at that key. */
+  | { readonly kind: 'union'; readonly variants: readonly TypeNode[]; readonly discriminator?: string };
 
 export interface Field {
   readonly key: string;
@@ -43,6 +45,8 @@ export interface InferOptions {
   readonly detectEnums: boolean;
   /** Maximum number of distinct values for a string field to become an enum. */
   readonly enumThreshold: number;
+  /** Split objects into one type per value of a tag such as `type`. */
+  readonly detectUnions: boolean;
   /** Recognise ISO dates, emails, UUIDs and URLs. */
   readonly detectFormats: boolean;
 }
@@ -52,4 +56,5 @@ export const defaultInferOptions: InferOptions = {
   detectEnums: true,
   enumThreshold: 6,
   detectFormats: true,
+  detectUnions: true,
 };

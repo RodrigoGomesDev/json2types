@@ -76,8 +76,12 @@ export function parseSamples(text: string): ParsedInput {
 const describe = (ch: string | undefined): string =>
   ch === undefined ? 'end of input' : `'${ch === '\n' ? '\\n' : ch}'`;
 
+/** Deeper documents would overflow the stack during inference. */
+const MAX_DEPTH = 256;
+
 class Scanner {
   pos = 0;
+  private depth = 0;
   private readonly text: string;
 
   constructor(text: string) {
@@ -113,10 +117,11 @@ class Scanner {
     const ch = this.peek();
     switch (ch) {
       case '{':
-        this.object();
-        return;
       case '[':
-        this.array();
+        if (++this.depth > MAX_DEPTH) this.fail(`Values are nested deeper than ${MAX_DEPTH} levels`);
+        if (ch === '{') this.object();
+        else this.array();
+        this.depth--;
         return;
       case '"':
         this.string();
@@ -231,6 +236,7 @@ class Scanner {
   private number(): void {
     const match = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/.exec(this.text.slice(this.pos));
     if (!match) this.fail('Invalid number');
+    if (!Number.isFinite(Number(match[0]))) this.fail('Number is out of range');
     this.pos += match[0].length;
     const next = this.peek();
     if (next !== undefined && /[\w.]/.test(next)) this.fail('Invalid number');

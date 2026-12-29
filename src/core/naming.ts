@@ -5,19 +5,25 @@ export function isIdentifier(key: string): boolean {
   return IDENTIFIER.test(key);
 }
 
+/** Names every object inherits, so a missing key still reads as something. */
+export function isInheritedKey(key: string): boolean {
+  return key !== '__proto__' && Object.hasOwn(Object.prototype, key);
+}
+
 export function propertyKey(key: string): string {
   return isIdentifier(key) ? key : JSON.stringify(key);
 }
 
 export function toPascalCase(raw: string): string {
   const words = raw
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .split(/[^A-Za-z0-9]+/)
+    .normalize('NFC')
+    .replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2')
+    .replace(/(\p{Lu}+)(\p{Lu}\p{Ll})/gu, '$1 $2')
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter(Boolean);
   const name = words.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join('');
   if (name === '') return 'Type';
-  return /^\d/.test(name) ? `T${name}` : name;
+  return /^[\p{N}\p{M}]/u.test(name) ? `T${name}` : name;
 }
 
 const IRREGULAR: Record<string, string> = {
@@ -43,8 +49,9 @@ const NOT_PLURAL = /(ss|us|is|news|series|species)$/i;
  * it does not look plural (`status`, `data`). Case of the input is preserved.
  */
 export function singularize(word: string): string | undefined {
-  const match = /([A-Z]?[a-z]+)$/.exec(word) ?? /([A-Za-z]+)$/.exec(word);
-  if (!match?.[1]) return undefined;
+  const match = /(\p{Lu}?\p{Ll}+)$/u.exec(word) ?? /(\p{L}+)$/u.exec(word);
+  // English rules only: `ações` is left alone.
+  if (!match?.[1] || !/^[A-Za-z]+$/.test(match[1])) return undefined;
   const last = match[1];
   const head = word.slice(0, word.length - last.length);
   const lower = last.toLowerCase();
@@ -52,7 +59,8 @@ export function singularize(word: string): string | undefined {
   const keepCase = (singular: string): string =>
     head + (last.charAt(0) === last.charAt(0).toUpperCase() ? singular.charAt(0).toUpperCase() + singular.slice(1) : singular);
 
-  const irregular = IRREGULAR[lower];
+  // `constructor` must not read `Object.prototype.constructor`.
+  const irregular = Object.hasOwn(IRREGULAR, lower) ? IRREGULAR[lower] : undefined;
   if (irregular) return keepCase(irregular);
   if (NOT_PLURAL.test(lower) || lower.length < 3) return undefined;
   if (lower.endsWith('ies') && lower.length > 4) return keepCase(lower.slice(0, -3) + 'y');
