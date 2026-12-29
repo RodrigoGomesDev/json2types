@@ -9,6 +9,7 @@ export interface AppOptions {
   readonly detectEnums: boolean;
   readonly enumThreshold: number;
   readonly detectFormats: boolean;
+  readonly detectUnions: boolean;
 }
 
 export const defaultOptions: AppOptions = {
@@ -20,6 +21,7 @@ export const defaultOptions: AppOptions = {
   detectEnums: true,
   enumThreshold: 6,
   detectFormats: true,
+  detectUnions: true,
 };
 
 const STORAGE_KEY = 'json2types:options';

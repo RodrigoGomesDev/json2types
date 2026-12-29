@@ -62,9 +62,10 @@ export function OptionsPanel({ options, onChange }: OptionsPanelProps) {
             className="w-full accent-accent disabled:opacity-40"
           />
         </Field>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:col-span-2 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:col-span-2 sm:grid-cols-3">
           <Toggle label="Detect enums" checked={options.detectEnums} onChange={(v) => { set('detectEnums', v); }} />
           <Toggle label="Detect formats" checked={options.detectFormats} onChange={(v) => { set('detectFormats', v); }} />
+          <Toggle label="Detect unions" checked={options.detectUnions} onChange={(v) => { set('detectUnions', v); }} />
           <Toggle label="readonly" checked={options.readonly} onChange={(v) => { set('readonly', v); }} />
           <Toggle label="export" checked={options.exportKeyword} onChange={(v) => { set('exportKeyword', v); }} />
         </div>

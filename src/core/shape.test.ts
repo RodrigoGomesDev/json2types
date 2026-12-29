@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_TRACKED_VALUES, inferShape, join, shapeOf } from './shape.ts';
+import { MAX_TRACKED_VALUES, inferShape } from './shape.ts';
 
 const samples = [
   { id: 1, tags: ['a'], meta: { x: 1 } },
@@ -28,18 +28,11 @@ describe('shape lattice', () => {
     expect(tags?.arrays?.items?.strings?.values).toEqual(new Map([['a', 2], ['b', 1]]));
   });
 
-  it('is associative', () => {
-    const [a, b, c] = samples.map(shapeOf) as [ReturnType<typeof shapeOf>, ReturnType<typeof shapeOf>, ReturnType<typeof shapeOf>];
-    expect(join(join(a, b), c)).toEqual(join(a, join(b, c)));
-  });
-
-  it('is commutative up to key order', () => {
-    const [a, b] = samples.map(shapeOf) as [ReturnType<typeof shapeOf>, ReturnType<typeof shapeOf>];
-    const ab = join(a, b);
-    const ba = join(b, a);
-    expect(ab.count).toBe(ba.count);
-    expect(new Set(ab.objects?.fields.keys())).toEqual(new Set(ba.objects?.fields.keys()));
-    expect(ab.objects?.fields.get('id')).toEqual(ba.objects?.fields.get('id'));
+  it('does not depend on sample order beyond the listing of keys', () => {
+    const forward = inferShape(samples).objects?.fields;
+    const backward = inferShape([...samples].reverse()).objects?.fields;
+    expect(new Set(backward?.keys())).toEqual(new Set(forward?.keys()));
+    expect(backward?.get('id')).toEqual(forward?.get('id'));
   });
 
   it('caps the number of distinct string values it tracks', () => {

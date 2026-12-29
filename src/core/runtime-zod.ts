@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { canDiscriminate, needsOwnKeys } from './emit-zod.ts';
 import type { Model, TypeNode } from './model.ts';
 import { splitNullable } from './nullable.ts';
 
@@ -8,27 +9,38 @@ import { splitNullable } from './nullable.ts';
  */
 export function buildZodSchema(model: Model): z.ZodType {
   const named = new Map<string, z.ZodType>();
+  const wrapped = new Set(model.definitions.filter(needsOwnKeys).map((def) => def.name));
   const build = (node: TypeNode): z.ZodType => {
     const { inner, nullable } = splitNullable(node);
-    const base = buildNonNull(inner, build, named);
+    const base = buildNonNull(inner, build, named, wrapped);
     return nullable ? base.nullable() : base;
   };
 
   for (const def of model.definitions) {
-    const shape: Record<string, z.ZodType> = {};
-    for (const field of def.fields) {
-      const schema = build(field.type);
-      shape[field.key] = field.optional ? schema.optional() : schema;
-    }
-    named.set(def.name, z.object(shape));
+    // `fromEntries` defines own properties, so a `__proto__` key survives.
+    const object = z.object(
+      Object.fromEntries(
+        def.fields.map((field) => {
+          const schema = build(field.type);
+          return [field.key, field.optional ? schema.optional() : schema];
+        }),
+      ),
+    );
+    named.set(def.name, wrapped.has(def.name) ? z.preprocess(ownKeys, object) : object);
   }
   return build(model.root);
 }
+
+const ownKeys = (value: unknown): unknown =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? Object.assign(Object.create(null) as object, value)
+    : value;
 
 function buildNonNull(
   node: TypeNode,
   build: (node: TypeNode) => z.ZodType,
   named: ReadonlyMap<string, z.ZodType>,
+  wrapped: ReadonlySet<string>,
 ): z.ZodType {
   switch (node.kind) {
     case 'unknown':
@@ -61,6 +73,8 @@ function buildNonNull(
       if (first === undefined) return z.never();
       return rest.length === 0 ? z.literal(first) : z.enum([first, ...rest]);
     }
+    case 'literal':
+      return z.literal(node.value);
     case 'record':
       return z.record(z.string(), z.unknown());
     case 'ref': {
@@ -73,6 +87,10 @@ function buildNonNull(
     case 'union': {
       const [a, b, ...rest] = node.variants.map(build);
       if (!a || !b) throw new Error('A union needs at least two variants');
+      if (node.discriminator !== undefined && canDiscriminate(node, wrapped)) {
+        // Every variant of a discriminated union is a plain object schema.
+        return z.discriminatedUnion(node.discriminator, [a, b, ...rest] as unknown as [z.ZodObject, ...z.ZodObject[]]);
+      }
       return z.union([a, b, ...rest]);
     }
   }

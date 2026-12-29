@@ -1,65 +1,13 @@
-import path from 'node:path';
-import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import * as zod from 'zod';
 import { examples } from '../ui/examples.ts';
+import { assignSamples, runZodModule, typecheck } from './codegen.test-util.ts';
 import { toTypeScript } from './emit-typescript.ts';
 import type { TypeScriptOptions } from './emit-typescript.ts';
+import type ts from 'typescript';
 import { toZod } from './emit-zod.ts';
 import { orderModel, orderSamples } from './fixtures.test-util.ts';
 import { infer } from './infer.ts';
-import type { Model } from './model.ts';
 import { parseSamples } from './parse.ts';
-
-// Virtual files live inside the project so that `import "zod"` resolves to node_modules.
-const VIRTUAL_DIR = path.resolve(import.meta.dirname, '__virtual__');
-
-function typecheck(files: Record<string, string>, extra: ts.CompilerOptions = {}): string[] {
-  const options: ts.CompilerOptions = {
-    strict: true,
-    noEmit: true,
-    target: ts.ScriptTarget.ES2022,
-    module: ts.ModuleKind.ESNext,
-    moduleResolution: ts.ModuleResolutionKind.Bundler,
-    skipLibCheck: true,
-    types: [],
-    ...extra,
-  };
-  const virtual = new Map(Object.entries(files).map(([name, text]) => [path.join(VIRTUAL_DIR, name), text]));
-  const host = ts.createCompilerHost(options);
-  const getSourceFile = host.getSourceFile.bind(host);
-  const fileExists = host.fileExists.bind(host);
-  const readFile = host.readFile.bind(host);
-  host.getSourceFile = (fileName, language, ...rest) => {
-    const text = virtual.get(fileName);
-    return text === undefined ? getSourceFile(fileName, language, ...rest) : ts.createSourceFile(fileName, text, language);
-  };
-  host.fileExists = (fileName) => virtual.has(fileName) || fileExists(fileName);
-  host.readFile = (fileName) => virtual.get(fileName) ?? readFile(fileName);
-  host.directoryExists = (dir) => dir === VIRTUAL_DIR || ts.sys.directoryExists(dir);
-
-  const program = ts.createProgram([...virtual.keys()], options, host);
-  return ts
-    .getPreEmitDiagnostics(program)
-    .map((d) => `${path.basename(d.file?.fileName ?? '')}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n')}`);
-}
-
-const assignSamples = (model: Model, samples: readonly unknown[]): string =>
-  samples.map((s, i) => `export const sample${i}: ${model.rootName} = ${JSON.stringify(s)};`).join('\n');
-
-function runZodModule(code: string): Record<string, zod.ZodType> {
-  const { outputText } = ts.transpileModule(code, { compilerOptions: { module: ts.ModuleKind.CommonJS } });
-  const exports: Record<string, zod.ZodType> = {};
-  const requireZod = (id: string) => {
-    if (id !== 'zod') throw new Error(`unexpected import ${id}`);
-    return zod;
-  };
-  // Test-only: the app itself never evaluates generated code.
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval
-  const run = new Function('require', 'exports', outputText) as (r: typeof requireZod, e: typeof exports) => void;
-  run(requireZod, exports);
-  return exports;
-}
 
 describe('generated TypeScript', () => {
   const variants: [string, Partial<TypeScriptOptions>, ts.CompilerOptions][] = [

@@ -11,7 +11,7 @@ const KEYWORDS = new Set([
 ]);
 
 // Order matters: comments and strings must win over everything they contain.
-const TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:[^"\\\n]|\\.)*")|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|([A-Za-z_$][\w$]*)|([{}[\]();:,.<>|=?])|(\s+|.)/gy;
+const TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:[^"\\\n]|\\.)*")|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|([\p{ID_Start}_$][\p{ID_Continue}$]*)|([{}[\]();:,.<>|=?])|(\s+|.)/guy;
 
 /**
  * A deliberately small highlighter for the three output languages (TS, Zod
@@ -32,7 +32,7 @@ export function tokenize(code: string): Token[] {
       if (/^\??\s*:/.test(rest) && !KEYWORDS.has(word)) type = 'property';
       else if (KEYWORDS.has(word)) type = 'keyword';
       else if (/^\s*\(/.test(rest)) type = 'function';
-      else if (/^[A-Z]/.test(word)) type = 'type';
+      else if (/^\p{Lu}/u.test(word)) type = 'type';
     } else if (punct) type = 'punctuation';
 
     const last = tokens[tokens.length - 1];
